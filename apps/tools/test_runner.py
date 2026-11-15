@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from opentelemetry.trace import SpanKind, Status, StatusCode
@@ -17,12 +18,29 @@ from apps.tools.pytest_report import parse_pytest_json_report
 
 async def run_pytest_for_code(
     code: str,
-    tests: str,
+    tests: str | Mapping[str, str],
     timeout_seconds: int = 10,
 ) -> TestRunResult:
-    """Run generated pytest tests against candidate code in a temporary directory."""
+    """Run generated pytest tests against candidate code in an isolated temporary directory."""
 
     tracer = get_tracer("apps.tools")
+
+    if isinstance(tests, str):
+        test_files = {"test_solution.py": tests}
+    else:
+        test_files = dict(tests)
+
+    if not test_files:
+        raise ValueError("At least one test file must be provided.")
+
+    for filename, content in test_files.items():
+        if (
+            Path(filename).name != filename
+            or not filename.startswith("test_")
+            or not filename.endswith(".py")
+            or not isinstance(content, str)
+        ):
+            raise ValueError(f"Invalid benchmark test file: {filename}")
 
     with tracer.start_as_current_span("tool.pytest", kind=SpanKind.INTERNAL) as span:
         started = time.perf_counter()
@@ -32,27 +50,30 @@ async def run_pytest_for_code(
         with tempfile.TemporaryDirectory(prefix="agent_review_tests_") as temp_dir:
             temp_path = Path(temp_dir)
             solution_path = temp_path / "solution.py"
-            tests_path = temp_path / "test_solution.py"
-            report_path = temp_path / "pytest-report.json"
-
             solution_path.write_text(code, encoding="utf-8")
-            tests_path.write_text(tests, encoding="utf-8")
 
-            process_env = {
-                "PATH": os.environ.get("PATH", ""),
-            }
+            test_paths = sorted(test_files)
+            for filename in test_paths:
+                (temp_path / filename).write_text(
+                    test_files[filename],
+                    encoding="utf-8",
+                )
+
+            report_path = temp_path / "pytest-report.json"
 
             try:
                 process = await asyncio.create_subprocess_exec(
                     sys.executable,
                     "-m",
                     "pytest",
-                    "test_solution.py",
+                    *test_paths,
                     "-q",
                     "--json-report",
                     f"--json-report-file={report_path}",
                     cwd=temp_path,
-                    env=process_env,
+                    env={
+                        "PATH": os.environ.get("PATH", ""),
+                    },
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
@@ -92,7 +113,6 @@ async def run_pytest_for_code(
                         str(exc),
                     )
                 )
-
                 return TestRunResult(
                     status="error",
                     duration_ms=int((time.perf_counter() - started) * 1000),

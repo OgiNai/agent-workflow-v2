@@ -16,6 +16,7 @@ from apps.schemas.benchmark import (
     BenchmarkCase,
     BenchmarkCaseReport,
     BenchmarkCaseResult,
+    BenchmarkDimensionResult,
     BenchmarkExpectations,
     BenchmarkFindingExpectation,
 )
@@ -396,3 +397,90 @@ def test_benchmark_report_averages_token_usage() -> None:
     assert report.aggregate.average_prompt_tokens == 300.0
     assert report.aggregate.average_completion_tokens == 150.0
     assert report.aggregate.average_total_tokens == 450.0
+
+
+def test_benchmark_dimension_result_supports_all_statuses() -> None:
+    for status in ("passed", "failed", "not_evaluated"):
+        result = BenchmarkDimensionResult(status=status)
+
+        assert result.status == status
+
+
+def test_benchmark_dimension_result_defaults_counts_and_details() -> None:
+    result = BenchmarkDimensionResult(status="passed")
+
+    assert result.passed == 0
+    assert result.failed == 0
+    assert result.total == 0
+    assert result.details == []
+
+
+def test_benchmark_dimension_result_not_evaluated_factory() -> None:
+    result = BenchmarkDimensionResult.not_evaluated(
+        "No trusted behavior tests are configured."
+    )
+
+    assert result.status == "not_evaluated"
+    assert result.details == ["No trusted behavior tests are configured."]
+
+
+def test_not_evaluated_factory_supports_no_reason() -> None:
+    result = BenchmarkDimensionResult.not_evaluated()
+
+    assert result.status == "not_evaluated"
+    assert result.details == []
+
+
+def test_benchmark_case_report_defaults_dimensions_to_not_evaluated() -> None:
+    report = BenchmarkCaseReport(
+        case_id="case-1",
+        case_version="1",
+        category="correctness",
+        workflow_run_id=uuid4(),
+        status="completed",
+        final_decision="pass",
+        rounds_executed=1,
+        findings_expected=0,
+        findings_matched=0,
+    )
+
+    assert report.findings_evaluation.status == "not_evaluated"
+    assert report.behavior_evaluation.status == "not_evaluated"
+    assert report.security_evaluation.status == "not_evaluated"
+    assert report.tests_evaluation.status == "not_evaluated"
+
+
+def test_benchmark_case_report_serializes_dimension_results() -> None:
+    report = BenchmarkCaseReport(
+        case_id="case-1",
+        case_version="1",
+        category="security",
+        workflow_run_id=uuid4(),
+        status="completed",
+        final_decision="pass",
+        rounds_executed=1,
+        findings_expected=1,
+        findings_matched=1,
+        findings_evaluation=BenchmarkDimensionResult(
+            status="passed",
+            passed=1,
+            failed=0,
+            total=1,
+        ),
+        security_evaluation=BenchmarkDimensionResult(
+            status="failed",
+            passed=0,
+            failed=1,
+            total=1,
+            details=["The SQL injection regression test failed."],
+        ),
+    )
+
+    serialized = report.model_dump(mode="json")
+
+    assert serialized["findings_evaluation"]["status"] == "passed"
+    assert serialized["findings_evaluation"]["total"] == 1
+    assert serialized["security_evaluation"]["status"] == "failed"
+    assert serialized["security_evaluation"]["details"] == [
+        "The SQL injection regression test failed."
+    ]

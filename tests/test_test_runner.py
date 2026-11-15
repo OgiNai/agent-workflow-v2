@@ -241,3 +241,53 @@ def test_infinite_loop():
     assert result.tests_xfailed == 0
     assert result.tests_xpassed == 0
     assert result.tests == []
+
+
+@pytest.mark.anyio
+async def test_run_pytest_for_code_accepts_multiple_test_files() -> None:
+    code = """
+def add(a: int, b: int) -> int:
+    return a + b
+
+
+def divide(a: float, b: float) -> float:
+    if b == 0:
+        raise ValueError("Cannot divide by zero")
+    return a / b
+"""
+
+    tests = {
+        "test_behavior.py": """
+from solution import add
+
+def test_add():
+    assert add(2, 3) == 5
+""",
+        "test_security.py": """
+import pytest
+from solution import divide
+
+def test_divide_by_zero_is_rejected():
+    with pytest.raises(ValueError):
+        divide(10, 0)
+""",
+    }
+
+    result = await run_pytest_for_code(code, tests)
+
+    assert result.status == "passed"
+    assert result.tests_total == 2
+    assert result.tests_passed == 2
+    assert result.tests_failed == 0
+
+
+def test_run_pytest_for_code_rejects_invalid_test_filename() -> None:
+    with pytest.raises(ValueError, match="Invalid benchmark test file"):
+        import asyncio
+
+        asyncio.run(
+            run_pytest_for_code(
+                "VALUE = 1",
+                {"../test_behavior.py": "def test_example(): pass"},
+            )
+        )

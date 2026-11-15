@@ -19,6 +19,12 @@ BenchmarkCategory = Literal[
 
 FindingSeverity = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 
+BenchmarkDimensionStatus = Literal[
+    "passed",
+    "failed",
+    "not_evaluated",
+]
+
 
 class BenchmarkFindingExpectation(BaseModel):
     """Expected properties of a finding produced by the workflow."""
@@ -55,6 +61,24 @@ class BenchmarkFindingMatch(BaseModel):
     matched_finding_id: str | None = None
     matched_description: str | None = None
     matched: bool
+
+
+class BenchmarkDimensionResult(BaseModel):
+    """Outcome of evaluating one benchmark dimension."""
+
+    status: BenchmarkDimensionStatus
+    passed: int = 0
+    failed: int = 0
+    total: int = 0
+    details: list[str] = Field(default_factory=list)
+
+    @classmethod
+    def not_evaluated(cls, reason: str | None = None) -> BenchmarkDimensionResult:
+        """Create an explicit not-evaluated result."""
+        return cls(
+            status="not_evaluated",
+            details=[reason] if reason else [],
+        )
 
 
 class BenchmarkCaseResult(BaseModel):
@@ -130,6 +154,21 @@ class BenchmarkCaseReport(BaseModel):
 
     test_result: dict | None = None
     finding_matches: list[BenchmarkFindingMatch] = Field(default_factory=list)
+
+    # These are explicitly not evaluated until their corresponding evaluators
+    # are integrated into the benchmark runner.
+    findings_evaluation: BenchmarkDimensionResult = Field(
+        default_factory=BenchmarkDimensionResult.not_evaluated
+    )
+    behavior_evaluation: BenchmarkDimensionResult = Field(
+        default_factory=BenchmarkDimensionResult.not_evaluated
+    )
+    security_evaluation: BenchmarkDimensionResult = Field(
+        default_factory=BenchmarkDimensionResult.not_evaluated
+    )
+    tests_evaluation: BenchmarkDimensionResult = Field(
+        default_factory=BenchmarkDimensionResult.not_evaluated
+    )
 
 
 class BenchmarkAggregateMetrics(BaseModel):
