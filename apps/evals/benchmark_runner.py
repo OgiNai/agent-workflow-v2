@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 from apps.core.settings import get_llm_settings, get_workflow_settings
 from apps.core.workflow_config import WorkflowConfig
+from apps.evals.benchmark_assets import load_benchmark_case_files
 from apps.llm.prompts import PROMPT_VERSIONS
 from apps.schemas.benchmark import (
     BenchmarkAggregateMetrics,
@@ -103,30 +104,7 @@ def load_benchmark_cases(
 ) -> list[BenchmarkCase]:
     """Load and validate all benchmark cases below a directory."""
 
-    if not cases_path.exists():
-        raise FileNotFoundError(
-            f"Benchmark cases directory does not exist: {cases_path}"
-        )
-
-    case_files = sorted(cases_path.rglob("*.json"))
-
-    if not case_files:
-        raise ValueError(f"No benchmark case files found under: {cases_path}")
-
-    cases: list[BenchmarkCase] = []
-
-    for case_file in case_files:
-        with case_file.open("r", encoding="utf-8") as file:
-            payload = json.load(file)
-
-        cases.append(BenchmarkCase.model_validate(payload))
-
-    case_ids = [case.id for case in cases]
-
-    if len(case_ids) != len(set(case_ids)):
-        raise ValueError("Benchmark case IDs must be unique.")
-
-    return cases
+    return [item.case for item in load_benchmark_case_files(cases_path)]
 
 
 async def run_benchmark(
