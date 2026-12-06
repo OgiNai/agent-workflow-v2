@@ -94,6 +94,7 @@ Docker Build
 * `subprocess`: all of `test_test_runner.py`, plus `test_run_pytest_for_code_does_not_inherit_application_secrets` and `test_run_pytest_for_code_preserves_timeout_boundary` in `test_security_hardening.py`.
 * `test_benchmark.py` / `test_benchmark_compare.py` test the benchmark framework and stay in the unit stage; they are not the live benchmark.
 * Validation: 179 tests collected; `-m unit` 119 passed, `-m integration` 41 passed, `-m database` 12 passed, `-m subprocess` 9 passed; the full suite (179) passes.
+* Correction (found in 7.3.4.3): 19 of the 179 tests had no type marker, because `pytestmark` was assigned twice in five modules. This is now fixed; see the 7.3.4.3 progress entry. To catch this in future, check that `uv run pytest -m "not unit and not integration" --collect-only -q` collects 0 tests.
 
 ### 7.3.4 — Benchmark validation
 
@@ -301,17 +302,39 @@ Update `benchmarks/README.md` and Milestone 7 documentation to explain:
 
 * **7.3.4.1 — Candidate execution contract (done).** `ReviewResponse.final_code` is the candidate. It is written as `solution.py`, and benchmark tests import from `solution`. `run_pytest_for_code()` in `apps/tools/test_runner.py` now also accepts a mapping of several named test files, which run in one isolated pytest process; the existing single-test-string behavior is unchanged. Covered by `tests/test_test_runner.py`.
 * **7.3.4.2 — Schemas (done).** `apps/schemas/benchmark.py` adds `BenchmarkDimensionStatus` (`passed` / `failed` / `not_evaluated`) and a result for each of the four dimensions. The runner still reports `not_evaluated` for all of them until the evaluators exist. Tests were added to `tests/test_benchmark.py` (no separate `test_benchmark_dimensions.py`).
-* **7.3.4.3 — Test-asset discovery and validation (in progress).** This step was taken before test execution. `apps/evals/benchmark_assets.py` (`discover_benchmark_test_assets`) and `tests/test_benchmark_assets.py` cover the following:
-  * `test_behavior.py` is required when the case has `expectations.behavior`, and `test_security.py` when it has `expectations.security`. `expectations.tests` needs no trusted asset.
-  * Filenames are fixed by convention and never read from the case JSON.
-  * Discovery rejects missing cases, duplicate IDs, empty assets, and symlinks that resolve outside the case directory.
-  * Discovery is not wired into `run_benchmark()` yet.
-  * Remaining work: move the correctness and maintainability cases into per-case folders; run `uv run pytest tests/test_benchmark_assets.py`; check that every current case has its required assets; then wire execution into the runner.
+* **7.3.4.3 — Test-asset discovery and behavior/security test execution (done).**
+  * **Discovery:** `apps/evals/benchmark_assets.py` provides `load_benchmark_case_files` and `discover_benchmark_test_assets`, tested in `tests/test_benchmark_assets.py`.
+    * `test_behavior.py` is required when the case has `expectations.behavior`, and `test_security.py` when it has `expectations.security`. `expectations.tests` needs no trusted asset.
+    * Filenames are fixed by convention and never read from the case JSON.
+    * Discovery rejects duplicate IDs, missing or empty assets, and symlinks that resolve outside the case directory.
+    * All cases now live in per-case folders.
+  * **Execution:** `apps/evals/benchmark_execution.py` provides `evaluate_trusted_tests`.
+    * It runs a dimension's trusted tests against `final_code` through `run_pytest_for_code()`, with a 10s timeout (`BENCHMARK_TEST_TIMEOUT_SECONDS`).
+    * Behavior and security are two separate pytest runs.
+  * **Wiring:** `_main()` checks the test files before the first LLM call. `run_benchmark(cases, test_assets)` checks them again for every case before any workflow runs, then stores `behavior_evaluation` / `security_evaluation` on `BenchmarkCaseResult`. `build_benchmark_report` copies them into `BenchmarkCaseReport`.
+  * **Mapping decisions** (from `TestRunResult` to `BenchmarkDimensionResult`):
+    * `passed` only if the run status is `passed`, `tests_total > 0` and `tests_passed == tests_total`.
+    * Everything else is `failed`: failing, skipped or xfailed tests, zero tests (e.g. the tests cannot import the candidate), `timeout` and `error`.
+    * Missing or empty `final_code` is `failed` without running pytest.
+    * A dimension the case does not declare is `not_evaluated`.
+    * An exception raised by the test runner aborts the run.
+    * Counts: `passed = tests_passed`, `failed = total − passed`, `total = tests_total`.
+  * **Details are minimal:** one line per non-passing test, `nodeid: reason`.
+    * The reason is pytest's first `E ...` line; skipped/xfailed tests show only their outcome, because their messages contain temp paths.
+    * Each line is capped at 300 characters; timeouts, execution errors and zero-test runs get a single line naming the cause.
+    * No tracebacks or stdout/stderr, and no raw `TestRunResult` in the report.
+  * **Tests:** `tests/test_benchmark_execution.py` has 19 tests. The mapping and the runner changes are tested as unit tests. Three integration + subprocess tests use real pytest runs: a correct candidate, a candidate missing the imported name, and a timeout.
+  * **Fixes found along the way:**
+    * `testpaths = ["tests"]` in `pyproject.toml`. Without it, plain `pytest` also collected `benchmarks/cases/**/test_*.py` and failed with import errors.
+    * Five modules assigned `pytestmark` twice, so `database`/`subprocess` overwrote the type marker and 21 tests had neither `unit` nor `integration`. They now use lists, e.g. `[pytest.mark.integration, pytest.mark.database]`. `test_code_workflow.py` changed from `unit` to `integration`, matching its 7.3.3 classification.
+  * **Validation:** `ruff` and `pyright` report no errors. 215 tests collected, 0 without a type marker; `-m unit` 150 passed, `-m integration` 65 passed.
+* **7.3.4.4 — Generated-test evaluation (next).**
 
 ### 7.3.5 — GitHub Actions workflow
 
 * Create `.github/workflows/ci.yml`, triggered on push and pull request, with the stages Lint (`uv run ruff check .`), Type Check (`uv run pyright`), Unit Tests (`uv run pytest -m unit`), Integration Tests (`uv run pytest -m integration`), and Benchmark / regression checks, on a Python 3.11 + 3.12 matrix.
 * Integration tests marked `database` need a configured test database (a PostgreSQL service job if needed).
+* Add a guard step that fails if any test has neither `unit` nor `integration`. Otherwise the separate unit and integration stages would silently skip that test.
 * Install dependencies with `uv sync --locked`. Standard jobs get no LLM, database or GitHub secrets.
 * The live benchmark job follows the 7.3.4 label trigger rules.
 

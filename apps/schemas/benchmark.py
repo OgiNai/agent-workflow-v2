@@ -90,6 +90,12 @@ class BenchmarkCaseResult(BaseModel):
     workflow_run_id: UUID
     response: ReviewResponse
     finding_matches: list[BenchmarkFindingMatch] = Field(default_factory=list)
+    behavior_evaluation: BenchmarkDimensionResult = Field(
+        default_factory=BenchmarkDimensionResult.not_evaluated
+    )
+    security_evaluation: BenchmarkDimensionResult = Field(
+        default_factory=BenchmarkDimensionResult.not_evaluated
+    )
 
     @property
     def findings_passed(self) -> int:
@@ -155,8 +161,9 @@ class BenchmarkCaseReport(BaseModel):
     test_result: dict | None = None
     finding_matches: list[BenchmarkFindingMatch] = Field(default_factory=list)
 
-    # These are explicitly not evaluated until their corresponding evaluators
-    # are integrated into the benchmark runner.
+    # Behavior and security are evaluated by the case's trusted tests and are
+    # not_evaluated only when the case declares no expectations for them.
+    # Findings and tests stay not_evaluated until their evaluators exist.
     findings_evaluation: BenchmarkDimensionResult = Field(
         default_factory=BenchmarkDimensionResult.not_evaluated
     )

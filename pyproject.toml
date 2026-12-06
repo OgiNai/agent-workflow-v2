@@ -40,6 +40,9 @@ exclude = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# Benchmark-owned tests under benchmarks/ import `solution` and only run
+# inside the benchmark runner's temporary workspace.
+testpaths = ["tests"]
 markers = [
     "unit: isolated component tests",
     "integration: tests involving interactions between application components",

@@ -6,8 +6,7 @@ from apps.database.models import WorkflowRun
 from apps.database.session import close_database_engine
 from apps.repositories.unit_of_work import UnitOfWork
 
-pytestmark = pytest.mark.integration
-pytestmark = pytest.mark.database
+pytestmark = [pytest.mark.integration, pytest.mark.database]
 
 
 @pytest.mark.anyio

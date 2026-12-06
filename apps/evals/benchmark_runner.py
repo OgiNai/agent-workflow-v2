@@ -5,13 +5,21 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from apps.core.settings import get_llm_settings, get_workflow_settings
 from apps.core.workflow_config import WorkflowConfig
-from apps.evals.benchmark_assets import load_benchmark_case_files
+from apps.evals.benchmark_assets import (
+    BEHAVIOR_TEST_FILENAME,
+    SECURITY_TEST_FILENAME,
+    BenchmarkAssetError,
+    discover_benchmark_test_assets,
+    load_benchmark_case_files,
+)
+from apps.evals.benchmark_execution import evaluate_trusted_tests
 from apps.llm.prompts import PROMPT_VERSIONS
 from apps.schemas.benchmark import (
     BenchmarkAggregateMetrics,
@@ -109,8 +117,17 @@ def load_benchmark_cases(
 
 async def run_benchmark(
     cases: list[BenchmarkCase],
+    test_assets: Mapping[str, Mapping[str, str]],
 ) -> list[BenchmarkCaseResult]:
-    """Execute all benchmark cases sequentially."""
+    """Execute all benchmark cases sequentially.
+
+    ``test_assets`` maps each case ID to its trusted test files, as returned by
+    ``discover_benchmark_test_assets``. Assets are validated before any case is
+    executed, so a missing required asset never costs an LLM call.
+    """
+
+    for case in cases:
+        _required_test_sources(case, test_assets)
 
     workflow_settings = get_workflow_settings()
     workflow_config = WorkflowConfig(
@@ -135,6 +152,21 @@ async def run_benchmark(
             response,
         )
 
+        behavior_source, security_source = _required_test_sources(
+            case,
+            test_assets,
+        )
+        behavior_evaluation = await evaluate_trusted_tests(
+            final_code=response.final_code,
+            test_filename=BEHAVIOR_TEST_FILENAME,
+            test_source=behavior_source,
+        )
+        security_evaluation = await evaluate_trusted_tests(
+            final_code=response.final_code,
+            test_filename=SECURITY_TEST_FILENAME,
+            test_source=security_source,
+        )
+
         results.append(
             BenchmarkCaseResult(
                 case_id=case.id,
@@ -143,10 +175,46 @@ async def run_benchmark(
                 workflow_run_id=response.workflow_run_id,
                 response=response,
                 finding_matches=finding_matches,
+                behavior_evaluation=behavior_evaluation,
+                security_evaluation=security_evaluation,
             )
         )
 
     return results
+
+
+def _required_test_sources(
+    case: BenchmarkCase,
+    test_assets: Mapping[str, Mapping[str, str]],
+) -> tuple[str | None, str | None]:
+    """Return the case's behavior and security test sources.
+
+    A source is ``None`` when the case declares no expectations for that
+    dimension.
+
+    Raises:
+        BenchmarkAssetError: If a declared dimension has no trusted test file.
+    """
+    case_assets = test_assets.get(case.id, {})
+    required = (
+        (BEHAVIOR_TEST_FILENAME, bool(case.expectations.behavior)),
+        (SECURITY_TEST_FILENAME, bool(case.expectations.security)),
+    )
+
+    sources: list[str | None] = []
+    for filename, is_required in required:
+        if not is_required:
+            sources.append(None)
+            continue
+
+        source = case_assets.get(filename)
+        if source is None:
+            raise BenchmarkAssetError(
+                f"Benchmark case '{case.id}' requires '{filename}'."
+            )
+        sources.append(source)
+
+    return sources[0], sources[1]
 
 
 def build_benchmark_report(
@@ -226,6 +294,8 @@ def build_benchmark_report(
                 findings=findings,
                 test_result=test_result,
                 finding_matches=result.finding_matches,
+                behavior_evaluation=result.behavior_evaluation,
+                security_evaluation=result.security_evaluation,
                 prompt_tokens=sum(
                     int(step.metadata["llm_usage"]["prompt_tokens"])
                     for step in result.response.steps
@@ -409,10 +479,13 @@ async def _main() -> None:
     )
     args = parser.parse_args()
 
-    cases = load_benchmark_cases(args.cases_path)
+    loaded_cases = load_benchmark_case_files(args.cases_path)
+    cases = [item.case for item in loaded_cases]
+    # Validate trusted test assets before any LLM call is made.
+    test_assets = discover_benchmark_test_assets(loaded_cases)
 
     started_at = datetime.now(UTC)
-    results = await run_benchmark(cases)
+    results = await run_benchmark(cases, test_assets)
     completed_at = datetime.now(UTC)
     report = build_benchmark_report(
         results=results,

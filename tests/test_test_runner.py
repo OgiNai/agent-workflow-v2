@@ -4,8 +4,7 @@ import pytest
 
 from apps.tools.test_runner import run_pytest_for_code
 
-pytestmark = pytest.mark.integration
-pytestmark = pytest.mark.subprocess
+pytestmark = [pytest.mark.integration, pytest.mark.subprocess]
 
 
 @pytest.mark.anyio
