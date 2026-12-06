@@ -103,3 +103,59 @@ Findings carry optional application-level source locations. GitHub-specific comm
 
 ---
 
+# Production Container Image
+
+- **Build:** Multi-stage Docker build on `python:3.12-slim`. Dependencies are installed with `uv sync --locked --no-dev` from the committed `uv.lock`; build tooling stays in the builder stage.
+- **Runtime dependencies:** `pytest` and `pytest-json-report` are runtime dependencies, not dev dependencies, because the workflow's test runner executes generated tests as a pytest subprocess.
+- **Non-root execution:** The application runs as a dedicated `app` user. Application source is read-only; only `/app/workspace` (workflow artifacts, `review_runs`) is writable.
+- **Configuration:** All configuration and credentials are supplied through environment variables at runtime. `.env` files, local workspace artifacts, tests, benchmarks and docs are excluded from the image via `.dockerignore`. `PROJECT_PATH=/app`; the port defaults to `8080` and can be overridden with `PORT`.
+- **Shutdown:** Uvicorn is started with `exec` so it receives termination signals directly and the existing FastAPI lifespan cleanup runs.
+
+---
+
+# Liveness, Readiness and Schema Ownership
+
+A running process is not the same as a ready service. `/health` reports process liveness only; `/ready` verifies configuration and database connectivity. A container with invalid configuration or an unreachable database must not be reported as ready.
+
+The application never creates or migrates the database schema on startup. Alembic migrations are a separate deployment step (Milestone 7.4).
+
+---
+
+# CI Toolchain and Reproducibility
+
+- **Locked tooling:** CI tools (Ruff, Pyright) are declared in the `dev` dependency group and pinned in `uv.lock`. CI installs with `uv sync --locked`, never with ad-hoc installs.
+- **Python versions:** CI tests on both Python 3.11 (the declared development version) and 3.12 (the production image version).
+- **Type checking:** Pyright in `standard` mode, scoped to application code under `apps/`. Tests, Alembic migrations, benchmarks, docs and the workspace are excluded. Strict mode is not required initially.
+- **Lint scope:** Ruff excludes generated workflow output (`workspace/review_runs`).
+- **Type-check diagnostics are fixed at the source**, not suppressed globally or by broad exclusions. A targeted `# pyright: ignore[<rule>]` is acceptable only for a confirmed false positive (e.g. environment-loaded `BaseSettings` construction).
+- **No secrets in standard CI:** The standard CI pipeline needs no LLM, database or GitHub credentials. Credentials needed by the live benchmark are stored as GitHub Actions secrets, never as repository variables or files.
+- **Docker in CI:** CI builds the production image after the quality checks to verify it, but does not publish it.
+- **Benchmarks run from the source checkout:** The production image deliberately excludes `benchmarks/`, so the live benchmark runs in the CI checkout, never inside the production image.
+
+---
+
+# Test Classification Markers
+
+Tests are classified with pytest markers along two orthogonal axes, without moving files:
+
+- **Test type** (every test has exactly one): `unit` for isolated components with dependencies mocked or not involved; `integration` for interactions between components, persistence, API boundaries (FastAPI `TestClient`), subprocesses or infrastructure adapters (an integration test may still mock the external service, e.g. `httpx` `MockTransport`).
+- **Execution requirement** (added on top of the type): `database` for tests that need a real database connection; `subprocess` for tests that launch external processes.
+
+Classification depends on what a test actually exercises, not on its directory or file name. A test is marked `database` only if it needs a real connection, not just because it tests database-related code. Module-level `pytestmark` is used when all tests in a module share a classification; function-level markers are used in mixed modules.
+
+---
+
+# Benchmark Evaluation Assets
+
+Extends *Benchmark Regression Validation*.
+
+- **Deterministic evaluation:** Behavior, security and test quality are evaluated with deterministic, machine-verifiable checks, not with an LLM judge.
+- **Independent source of truth:** Behavior and security are verified by trusted, benchmark-owned tests that are written and maintained by developers and are independent of the workflow under evaluation. Workflow-generated tests are themselves evaluated; they are never trusted as acceptance criteria, which would make the evaluation circular. An LLM may help draft benchmark tests, but they must be reviewed, validated (failing against the original defective code where appropriate and passing against a correct reference implementation), and committed before use.
+- **Test assets are Python files, not JSON:** Each case has its own folder: `benchmarks/cases/<category>/<case>/` with `<case>.json`, `test_behavior.py` and, if applicable, `test_security.py`. Filenames are fixed by convention and never taken from case JSON, so case definitions cannot point the runner at arbitrary paths. Asset files must resolve inside their case directory and must not be empty.
+- **Required assets:** `test_behavior.py` is required when the case declares `expectations.behavior`, and `test_security.py` when it declares `expectations.security`. `expectations.tests` needs no trusted asset because it describes expectations for the generated tests.
+- **Candidate execution contract:** The final refactored code (`ReviewResponse.final_code`) is written as `solution.py` in an isolated temporary workspace, and benchmark tests import from `solution`, the same contract as generated tests. They are executed through the existing `run_pytest_for_code()` infrastructure (subprocess isolation, timeout, structured report). No second test-execution framework is introduced and `ReviewResponse` is unchanged.
+- **Behavior, not implementation:** Benchmark tests check externally observable behavior. They must not depend on implementation details such as helper functions or internal names, because several different implementations can be valid.
+- **Dimension results:** Each case reports `findings`, `behavior`, `security` and `tests` separately, each as `passed`, `failed` or `not_evaluated` with structured details. A dimension that is explicitly not applicable does not fail evaluation; a missing result for a required dimension is a hard failure.
+- **Separation from the application test suite:** Benchmark tests verify the workflow's output; the application test suite verifies the application. The benchmark reuses the test-execution infrastructure but keeps a separate test corpus, and application tests are not copied into it.
+
+---
