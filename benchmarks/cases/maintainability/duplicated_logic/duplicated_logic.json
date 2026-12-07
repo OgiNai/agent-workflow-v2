@@ -20,7 +20,18 @@
     ],
     "security": [],
     "tests": [
-      "Tests should cover both user and admin processing."
+      {
+        "description": "Tests should cover user processing.",
+        "calls": [
+          "process_user"
+        ]
+      },
+      {
+        "description": "Tests should cover admin processing.",
+        "calls": [
+          "process_admin"
+        ]
+      }
     ]
   }
 }

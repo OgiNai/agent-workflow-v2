@@ -20,8 +20,22 @@
     ],
     "security": [],
     "tests": [
-      "A test should cover count equal to zero.",
-      "A test should cover a normal positive count."
+      {
+        "description": "A test should cover count equal to zero.",
+        "calls": [
+          "calculate_average"
+        ],
+        "literal_input": [
+          0
+        ],
+        "negative": true
+      },
+      {
+        "description": "A test should cover a normal positive count.",
+        "calls": [
+          "calculate_average"
+        ]
+      }
     ]
   }
 }

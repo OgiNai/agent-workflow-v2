@@ -20,6 +20,10 @@ from apps.evals.benchmark_assets import (
     load_benchmark_case_files,
 )
 from apps.evals.benchmark_execution import evaluate_trusted_tests
+from apps.evals.benchmark_generated_tests import (
+    RecordingTestGeneratorAgent,
+    evaluate_generated_tests,
+)
 from apps.llm.prompts import PROMPT_VERSIONS
 from apps.schemas.benchmark import (
     BenchmarkAggregateMetrics,
@@ -135,10 +139,17 @@ async def run_benchmark(
         force_retry_rounds=workflow_settings.workflow_force_retry_rounds,
         always_retry=workflow_settings.workflow_always_retry,
     )
-    workflow = CodeWorkflow(config=workflow_config)
+    # Records the final round's generated tests, which ReviewResponse does
+    # not expose.
+    test_generator = RecordingTestGeneratorAgent()
+    workflow = CodeWorkflow(
+        config=workflow_config,
+        test_generator=test_generator,
+    )
     results: list[BenchmarkCaseResult] = []
 
     for case in cases:
+        test_generator.reset()
         request = ReviewRequest(
             task_type="review_refactor",
             instruction=case.instruction,
@@ -166,6 +177,11 @@ async def run_benchmark(
             test_filename=SECURITY_TEST_FILENAME,
             test_source=security_source,
         )
+        tests_evaluation = await evaluate_generated_tests(
+            final_code=response.final_code,
+            generated_tests=test_generator.last_tests,
+            scenarios=case.expectations.tests,
+        )
 
         results.append(
             BenchmarkCaseResult(
@@ -177,6 +193,7 @@ async def run_benchmark(
                 finding_matches=finding_matches,
                 behavior_evaluation=behavior_evaluation,
                 security_evaluation=security_evaluation,
+                tests_evaluation=tests_evaluation,
             )
         )
 
@@ -232,8 +249,9 @@ def build_benchmark_report(
     for result in results:
         evaluation = result.response.evaluation
 
+        # The last test run belongs to the final round, i.e. to final_code.
         test_result = None
-        for step in result.response.steps:
+        for step in reversed(result.response.steps):
             if step.step_name == "test_runner":
                 test_result = step.metadata
                 break
@@ -296,6 +314,7 @@ def build_benchmark_report(
                 finding_matches=result.finding_matches,
                 behavior_evaluation=result.behavior_evaluation,
                 security_evaluation=result.security_evaluation,
+                tests_evaluation=result.tests_evaluation,
                 prompt_tokens=sum(
                     int(step.metadata["llm_usage"]["prompt_tokens"])
                     for step in result.response.steps

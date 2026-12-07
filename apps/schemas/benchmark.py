@@ -34,13 +34,29 @@ class BenchmarkFindingExpectation(BaseModel):
     description_contains: list[str] = Field(default_factory=list)
 
 
+class BenchmarkTestScenario(BaseModel):
+    """A scenario the workflow-generated tests must cover.
+
+    Coverage is checked statically: a scenario is covered when one generated
+    test calls every function in ``calls``, contains every constant in
+    ``literal_input`` and has a string constant containing every entry of
+    ``string_fragments``.
+    """
+
+    description: str
+    calls: list[str] = Field(min_length=1)
+    literal_input: list[str | int | float | bool | None] = Field(default_factory=list)
+    string_fragments: list[str] = Field(default_factory=list)
+    negative: bool = False
+
+
 class BenchmarkExpectations(BaseModel):
     """Expected semantic properties of a benchmark case."""
 
     findings: list[BenchmarkFindingExpectation] = Field(default_factory=list)
     behavior: list[str] = Field(default_factory=list)
     security: list[str] = Field(default_factory=list)
-    tests: list[str] = Field(default_factory=list)
+    tests: list[BenchmarkTestScenario] = Field(default_factory=list)
 
 
 class BenchmarkCase(BaseModel):
@@ -63,6 +79,14 @@ class BenchmarkFindingMatch(BaseModel):
     matched: bool
 
 
+class BenchmarkCheckResult(BaseModel):
+    """Outcome of one sub-check within a benchmark dimension."""
+
+    name: str
+    status: BenchmarkDimensionStatus
+    details: list[str] = Field(default_factory=list)
+
+
 class BenchmarkDimensionResult(BaseModel):
     """Outcome of evaluating one benchmark dimension."""
 
@@ -71,6 +95,7 @@ class BenchmarkDimensionResult(BaseModel):
     failed: int = 0
     total: int = 0
     details: list[str] = Field(default_factory=list)
+    checks: list[BenchmarkCheckResult] = Field(default_factory=list)
 
     @classmethod
     def not_evaluated(cls, reason: str | None = None) -> BenchmarkDimensionResult:
@@ -94,6 +119,9 @@ class BenchmarkCaseResult(BaseModel):
         default_factory=BenchmarkDimensionResult.not_evaluated
     )
     security_evaluation: BenchmarkDimensionResult = Field(
+        default_factory=BenchmarkDimensionResult.not_evaluated
+    )
+    tests_evaluation: BenchmarkDimensionResult = Field(
         default_factory=BenchmarkDimensionResult.not_evaluated
     )
 
@@ -161,9 +189,10 @@ class BenchmarkCaseReport(BaseModel):
     test_result: dict | None = None
     finding_matches: list[BenchmarkFindingMatch] = Field(default_factory=list)
 
-    # Behavior and security are evaluated by the case's trusted tests and are
-    # not_evaluated only when the case declares no expectations for them.
-    # Findings and tests stay not_evaluated until their evaluators exist.
+    # Behavior and security are evaluated by the case's trusted tests, and
+    # tests by checking the workflow-generated tests; each is not_evaluated
+    # only when the case declares no expectations for it. Findings stay
+    # not_evaluated until its evaluator exists.
     findings_evaluation: BenchmarkDimensionResult = Field(
         default_factory=BenchmarkDimensionResult.not_evaluated
     )

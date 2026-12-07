@@ -109,7 +109,7 @@ def _failure_details(
             # alone is enough to explain why the dimension failed.
             reason = test.outcome
 
-        details.append(_truncate(f"{test.nodeid}: {reason}"))
+        details.append(truncate_detail(f"{test.nodeid}: {reason}"))
 
     if test_run.tests_total == 0:
         details.append(
@@ -140,7 +140,8 @@ def _failure_reason(failure_message: str | None) -> str:
     return non_empty[-1] if non_empty else "failed"
 
 
-def _truncate(text: str) -> str:
+def truncate_detail(text: str) -> str:
+    """Cap a detail line at ``MAX_DETAIL_LENGTH`` characters."""
     if len(text) <= MAX_DETAIL_LENGTH:
         return text
     return text[: MAX_DETAIL_LENGTH - 3] + "..."

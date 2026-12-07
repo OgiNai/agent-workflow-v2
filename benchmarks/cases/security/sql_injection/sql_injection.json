@@ -22,8 +22,22 @@
       "The implementation must prevent SQL injection through the username parameter."
     ],
     "tests": [
-      "A test should verify a normal username lookup.",
-      "A test should verify malicious SQL input cannot alter the query."
+      {
+        "description": "A test should verify a normal username lookup.",
+        "calls": [
+          "find_user"
+        ]
+      },
+      {
+        "description": "A test should verify malicious SQL input cannot alter the query.",
+        "calls": [
+          "find_user"
+        ],
+        "string_fragments": [
+          "'"
+        ],
+        "negative": true
+      }
     ]
   }
 }

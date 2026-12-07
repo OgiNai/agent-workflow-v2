@@ -328,7 +328,16 @@ Update `benchmarks/README.md` and Milestone 7 documentation to explain:
     * `testpaths = ["tests"]` in `pyproject.toml`. Without it, plain `pytest` also collected `benchmarks/cases/**/test_*.py` and failed with import errors.
     * Five modules assigned `pytestmark` twice, so `database`/`subprocess` overwrote the type marker and 21 tests had neither `unit` nor `integration`. They now use lists, e.g. `[pytest.mark.integration, pytest.mark.database]`. `test_code_workflow.py` changed from `unit` to `integration`, matching its 7.3.3 classification.
   * **Validation:** `ruff` and `pyright` report no errors. 215 tests collected, 0 without a type marker; `-m unit` 150 passed, `-m integration` 65 passed.
-* **7.3.4.4 — Generated-test evaluation (next).**
+* **7.3.4.4 — Generated-test evaluation (done).** Full rules in `ARCHITECTURE_DECISIONS.md` → *Generated-Test Evaluation*.
+  * **Getting the tests:** `RecordingTestGeneratorAgent` (`apps/evals/benchmark_generated_tests.py`) subclasses `TestGeneratorAgent` and keeps the last generated tests. `run_benchmark` injects it into `CodeWorkflow` and resets it before each case. `ReviewResponse` is unchanged.
+  * **Scenarios:** `expectations.tests` is now a list of `BenchmarkTestScenario` (`description`, `calls`, `literal_input`, `string_fragments`, `negative`). All four cases were migrated; case versions stay `1` because no baseline exists yet.
+  * **Evaluation:** `evaluate_generated_tests` reports the checks `execution`, `assertions`, one `scenario: <description>` per scenario, and `regression_detection`, in the new `BenchmarkDimensionResult.checks` field. The dimension passes only if every evaluated check passes. Missing final code or generated tests fail without running pytest; a case without scenarios is `not_evaluated`.
+  * **Regression detection is deferred** and reported as `not_evaluated`. This reconciles plan section 4, which lists it, with the approved criteria, which defer mutation testing.
+  * **Report:** `tests_evaluation` is set on `BenchmarkCaseResult` and copied into `BenchmarkCaseReport`.
+  * **Fix found along the way:** `build_benchmark_report` took the *first* `test_runner` step, so in a multi-round run `test_result` did not belong to `final_code`. It now takes the last one.
+  * **Tests:** `tests/test_benchmark_generated_tests.py` (unit tests for the AST analysis, probes, check aggregation, recorder and runner wiring; two integration + subprocess tests with real pytest runs).
+  * **Validation:** `ruff` and `pyright` report no errors. 247 tests collected, 0 without a type marker; `-m unit` 180 passed, `-m integration` 67 passed.
+* **7.3.4.5 — Static security analysis (next).**
 
 ### 7.3.5 — GitHub Actions workflow
 

@@ -159,3 +159,22 @@ Extends *Benchmark Regression Validation*.
 - **Separation from the application test suite:** Benchmark tests verify the workflow's output; the application test suite verifies the application. The benchmark reuses the test-execution infrastructure but keeps a separate test corpus, and application tests are not copied into it.
 
 ---
+
+# Generated-Test Evaluation
+
+Extends *Benchmark Evaluation Assets*.
+
+- **Source of the generated tests:** The benchmark runner injects a `RecordingTestGeneratorAgent` into `CodeWorkflow`. It is a subclass of `TestGeneratorAgent` that keeps the most recently generated tests. The workflow calls it once per round, so after a run it holds the final round's tests, which were written against `final_code`. `ReviewResponse` and the API stay unchanged, and the benchmark does not read saved artifacts.
+- **Structured scenarios:** `expectations.tests` is a list of scenarios. Each has a human-readable `description` and machine-checkable probes:
+  - `calls`: required, at least one; the test must call every listed function.
+  - `literal_input`: the test must contain every listed constant.
+  - `string_fragments`: every listed substring must occur in some string constant of the test.
+  - A scenario is covered when one single test satisfies all of its probes.
+  - `negative: true` marks invalid-input scenarios (the "negative cases" criterion). It is a label in the report; the covering test must pass and contain a meaningful assertion like every other test.
+- **Static, not executed:** Probes and the assertion check inspect the generated source with Python's `ast` module. Constants are collected from the test body and its decorators (so `pytest.mark.parametrize` data counts), but not from the docstring.
+- **Meaningful assertion:** an `assert` that is not a bare constant or a tuple; `pytest.raises`/`pytest.warns` (as a `with` statement or a call); or a `self.assert*` call. Every test function must have at least one.
+- **Checks and pass policy:** The tests dimension reports the checks `execution`, `assertions`, one `scenario: <description>` per scenario, and `regression_detection`. It passes only if every evaluated check passes. `execution` reruns the generated tests against `final_code` with the same strict mapping as trusted tests (at least one test, all passing). The dimension's `passed`/`failed`/`total` are generated-test counts, so the counts mean the same thing in every dimension.
+- **Regression detection is deferred:** It is reported as a `not_evaluated` check. Detecting deliberately introduced regressions (mutation testing) is a later enhancement.
+- **Known limitations:** Assertions and calls inside helper functions, and parametrize data defined at module level, are not seen. A valid test written that way can count as not covering a scenario or as lacking an assertion.
+
+---
